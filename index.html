@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>MattRobotics Meeting Room</title>
+<!-- Contenitore della Meeting Room (candidato GitHub Pages, NON pubblicato). Contiene SOLO la barra del microfono, con la
+     stessa grafica dell'app Claude (pulsante rotondo, trascrizione parziale), e la Meeting Room esistente (web app Apps
+     Script privata «Solo io») in un riquadro: nessun dato, nessun server, nessuna credenziale.
+     Il testo dettato va alla Meeting Room solo con postMessage verso l'origine Apps Script che si è presentata (mr-hello),
+     mai con destinazione «*», e finisce nel campo Intervento: l'invio resta manuale. Mentre ascolta, il ritratto di
+     Matteo nella Meeting Room mostra «sta parlando» (mr-listening).
+     Se la Meeting Room non si collega (cookie di terze parti bloccati: Google mostra 401 nel riquadro) indica l'accesso
+     diretto, senza reindirizzare né riprovare da solo. -->
+<style>
+:root{color-scheme:dark;--panel:#171f28;--sunken:#121921;--ink:#e4eaf0;--muted:#93a0ae;--line:#29343f;--accent:#f0a43a;--on-accent:#1a1206;--crit:#e8705b;--crit-soft:#3b1e19;--idle:#8794a2;--info:#66a3e6}
+html,body{margin:0;height:100%;background:#10151b;color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+iframe{display:block;width:100%;height:calc(100% - 82px - env(safe-area-inset-bottom,0px));border:0}
+#warn{margin:0;padding:10px 16px;background:var(--crit-soft);color:#ffd9d1;font-size:14px}#warn[hidden]{display:none}#warn a{color:var(--info)}
+/* barra del microfono: stessa grafica del «composer» dell'app Claude */
+.composer{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--panel);border-top:1px solid var(--line);padding:10px max(16px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.composer-inner{max-width:1180px;margin:0 auto;display:flex;gap:12px;align-items:center}
+.mic{width:58px;height:58px;border-radius:50%;border:0;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;cursor:pointer;flex:none}
+.mic svg{width:26px;height:26px}
+.mic.on{background:var(--crit);animation:micpulse 1.4s ease-in-out infinite}
+.mic:disabled{background:var(--idle);cursor:not-allowed;animation:none}
+@keyframes micpulse{50%{box-shadow:0 0 0 8px var(--crit-soft)}}
+.draft{flex:1;min-width:0;display:grid;gap:2px}
+.partial{font-size:15px;color:var(--ink);font-style:italic;min-height:1.4em;overflow-wrap:anywhere}
+.note{font-size:12.5px;color:var(--muted)}
+@media (prefers-reduced-motion:reduce){.mic.on{animation:none!important}}
+</style></head><body>
+<p id="warn" hidden></p>
+<iframe id="f" title="MattRobotics Meeting Room" src="https://script.google.com/macros/s/AKfycbxXcC4ZVc8DxvYjn-tNpuHdKsjS9nV73MczchIsWIp2tzgkS_N2Vwz8MoR8NE0eAcsujg/exec?p=mr"></iframe>
+<div class="composer">
+  <div class="composer-inner">
+    <button id="mic" class="mic" type="button" aria-label="Parla" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none"></rect><path d="M5 11a7 7 0 0 0 14 0" fill="none"></path><path d="M12 18v3" fill="none"></path></svg></button>
+    <div class="draft"><div id="partial" class="partial" aria-live="polite"></div><div id="st" class="note">Collegamento alla Meeting Room…</div></div>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  var APP = "https://script.google.com/macros/s/AKfycbxXcC4ZVc8DxvYjn-tNpuHdKsjS9nV73MczchIsWIp2tzgkS_N2Vwz8MoR8NE0eAcsujg/exec?p=mr";
+  var INNER = /^https:\/\/n-[a-z0-9-]+-script\.googleusercontent\.com$/;   // origine del riquadro Apps Script
+  var $ = function (id) { return document.getElementById(id); };
+  var peer = null, rec = null;
+  var IDLE = "Premi il microfono e parla: il testo va nel campo Intervento della riunione aperta. Premi di nuovo per fermare.";
+  function status(t) { $("st").textContent = t; }
+  function direct(msg) {   // nessun reindirizzamento automatico: un collegamento nella stessa scheda
+    var w = $("warn"), a = document.createElement("a");
+    w.textContent = msg + " ";
+    a.href = APP; a.target = "_top"; a.rel = "noopener"; a.textContent = "Apri la Meeting Room direttamente";
+    w.appendChild(a); w.appendChild(document.createTextNode(" (senza microfono integrato).")); w.hidden = false;
+  }
+  var timer = setTimeout(function () {
+    if (peer) return;
+    status("Meeting Room non collegata.");
+    direct("La Meeting Room non si è aperta qui. Se nel riquadro vedi «401», questo browser blocca i cookie di terze parti di Google (incognito, Safari su iPhone o policy aziendale).");
+  }, 15000);
+  function post(msg) { if (peer) peer.win.postMessage(msg, peer.origin); }
+  addEventListener("message", function (e) {
+    if (!INNER.test(e.origin) || !e.data || typeof e.data !== "object") return;
+    var mine = false;   // la finestra che scrive deve stare dentro il NOSTRO riquadro (script.google.com > sandbox > pagina)
+    try { mine = !!e.source && e.source.parent.parent === $("f").contentWindow; } catch (err) { mine = false; }
+    if (!mine) return;
+    if (e.data.type !== "mr-hello" && peer && (e.source !== peer.win || e.origin !== peer.origin)) return;
+    if (e.data.type === "mr-hello") {   // anche dopo un ricaricamento della pagina interna: si ricollega alla nuova finestra
+      peer = { win: e.source, origin: e.origin };
+      clearTimeout(timer); $("warn").hidden = true;
+      post({ type: "mr-ack" });
+      $("mic").disabled = false; status(IDLE);
+      return;
+    }
+    if (e.data.type === "mr-dictation-result") status(e.data.ok ? "Testo nel campo Intervento: controllalo e premi «Invia»." : "Non inserito: " + String(e.data.reason || "").slice(0, 120) + ".");
+  });
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  function stopped() {
+    rec = null; $("partial").textContent = "";
+    $("mic").classList.remove("on"); $("mic").setAttribute("aria-label", "Parla");
+    post({ type: "mr-listening", on: false });
+  }
+  function micClick() {
+    if ($("mic").disabled) return;
+    if (!SR) { status("Questo browser non offre la dettatura (usa Chrome, Edge o Safari)."); return; }
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = "it-IT"; rec.interimResults = true; rec.continuous = true;
+    rec.onresult = function (ev) {
+      var fin = "", mid = "";
+      for (var i = ev.resultIndex; i < ev.results.length; i++) { var r = ev.results[i]; if (r.isFinal) fin += r[0].transcript; else mid += r[0].transcript; }
+      $("partial").textContent = mid;
+      if (fin.trim()) post({ type: "mr-dictation", text: fin.trim().slice(0, 2000) });
+    };
+    rec.onerror = function (ev) { status(ev.error === "not-allowed" ? "Microfono non consentito: autorizzalo dall'icona nella barra degli indirizzi." : "Dettatura interrotta (" + ev.error + ")."); };
+    rec.onend = stopped;
+    rec.start();
+    $("mic").classList.add("on"); $("mic").setAttribute("aria-label", "Ferma"); status("Ti ascolto…");
+    post({ type: "mr-listening", on: true });
+  }
+  $("mic").addEventListener("click", micClick);
+  addEventListener("keydown", function (e) {   // barra spaziatrice come nell'app Claude (solo con il focus su questa pagina)
+    if (e.code === "Space" && !e.repeat && document.activeElement === document.body) { e.preventDefault(); micClick(); }
+  });
+})();
+</script>
+</body></html>
