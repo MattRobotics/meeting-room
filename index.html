@@ -44,7 +44,7 @@ iframe{display:block;width:100%;height:calc(100% - 82px - env(safe-area-inset-bo
   var INNER = /^https:\/\/n-[a-z0-9-]+-script\.googleusercontent\.com$/;   // origine del riquadro Apps Script
   var $ = function (id) { return document.getElementById(id); };
   var peer = null, rec = null, sendAfter = false, heard = false;
-  var IDLE = "Premi il microfono e parla. Premi di nuovo per fermare e inviare l'intervento (come nell'app Claude).";
+  var IDLE = "Premi il microfono e parla. Premi di nuovo per fermare e inviare l'intervento.";
   function status(t) { $("st").textContent = t; }
   function direct(msg) {   // nessun reindirizzamento automatico: un collegamento nella stessa scheda
     var w = $("warn"), a = document.createElement("a");
@@ -52,10 +52,15 @@ iframe{display:block;width:100%;height:calc(100% - 82px - env(safe-area-inset-bo
     a.href = APP; a.target = "_top"; a.rel = "noopener"; a.textContent = "Apri la Meeting Room direttamente";
     w.appendChild(a); w.appendChild(document.createTextNode(" (senza microfono integrato).")); w.hidden = false;
   }
+  var stay = false, back = null;   // browser non supportato: ritorno automatico all'accesso diretto (che non rimanda qui da solo: niente cicli)
   var timer = setTimeout(function () {
     if (peer) return;
     status("Meeting Room non collegata.");
-    direct("La Meeting Room non si è aperta qui. Se nel riquadro vedi «401», questo browser blocca i cookie di terze parti di Google (incognito, Safari su iPhone o policy aziendale).");
+    direct("Questo browser non apre la Meeting Room con il microfono integrato (cookie di terze parti di Google bloccati: incognito, Safari su iPhone o policy aziendale). Tra 5 secondi passo all'accesso diretto, con la dettatura di sistema.");
+    var stop = document.createElement("button"); stop.type = "button"; stop.textContent = "Resta su questa pagina"; stop.style.cssText = "margin-left:8px;min-height:32px;padding:0 12px;font-size:13px";
+    stop.addEventListener("click", function () { stay = true; clearTimeout(back); stop.remove(); });
+    $("warn").appendChild(stop);
+    back = setTimeout(function () { if (!peer && !stay) location.replace(APP); }, 5000);
   }, 15000);
   function post(msg) { if (peer) peer.win.postMessage(msg, peer.origin); }
   addEventListener("message", function (e) {
@@ -66,7 +71,7 @@ iframe{display:block;width:100%;height:calc(100% - 82px - env(safe-area-inset-bo
     if (e.data.type !== "mr-hello" && peer && (e.source !== peer.win || e.origin !== peer.origin)) return;
     if (e.data.type === "mr-hello") {   // anche dopo un ricaricamento della pagina interna: si ricollega alla nuova finestra
       peer = { win: e.source, origin: e.origin };
-      clearTimeout(timer); $("warn").hidden = true;
+      clearTimeout(timer); clearTimeout(back); $("warn").hidden = true;
       post({ type: "mr-ack" });
       $("mic").disabled = false; status(IDLE);
       return;
