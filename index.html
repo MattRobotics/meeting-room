@@ -30,7 +30,7 @@ iframe{display:block;width:100%;height:calc(100% - 82px - env(safe-area-inset-bo
 @media (prefers-reduced-motion:reduce){.mic.on{animation:none!important}}
 </style></head><body>
 <p id="warn" hidden></p>
-<iframe id="f" title="MattRobotics Meeting Room" src="https://script.google.com/macros/s/AKfycbxXcC4ZVc8DxvYjn-tNpuHdKsjS9nV73MczchIsWIp2tzgkS_N2Vwz8MoR8NE0eAcsujg/exec?p=mr"></iframe>
+<iframe id="f" title="MattRobotics Meeting Room" src="https://script.google.com/macros/s/AKfycbxXcC4ZVc8DxvYjn-tNpuHdKsjS9nV73MczchIsWIp2tzgkS_N2Vwz8MoR8NE0eAcsujg/exec?p=mr" allow="autoplay"></iframe>
 <div class="composer">
   <div class="composer-inner">
     <button id="mic" class="mic" type="button" aria-label="Parla" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none"></rect><path d="M5 11a7 7 0 0 0 14 0" fill="none"></path><path d="M12 18v3" fill="none"></path></svg></button>
@@ -43,8 +43,8 @@ iframe{display:block;width:100%;height:calc(100% - 82px - env(safe-area-inset-bo
   var APP = "https://script.google.com/macros/s/AKfycbxXcC4ZVc8DxvYjn-tNpuHdKsjS9nV73MczchIsWIp2tzgkS_N2Vwz8MoR8NE0eAcsujg/exec?p=mr";
   var INNER = /^https:\/\/n-[a-z0-9-]+-script\.googleusercontent\.com$/;   // origine del riquadro Apps Script
   var $ = function (id) { return document.getElementById(id); };
-  var peer = null, rec = null;
-  var IDLE = "Premi il microfono e parla: il testo va nel campo Intervento della riunione aperta. Premi di nuovo per fermare.";
+  var peer = null, rec = null, sendAfter = false, heard = false;
+  var IDLE = "Premi il microfono e parla. Premi di nuovo per fermare e inviare l'intervento (come nell'app Claude).";
   function status(t) { $("st").textContent = t; }
   function direct(msg) {   // nessun reindirizzamento automatico: un collegamento nella stessa scheda
     var w = $("warn"), a = document.createElement("a");
@@ -71,26 +71,30 @@ iframe{display:block;width:100%;height:calc(100% - 82px - env(safe-area-inset-bo
       $("mic").disabled = false; status(IDLE);
       return;
     }
-    if (e.data.type === "mr-dictation-result") status(e.data.ok ? "Testo nel campo Intervento: controllalo e premi «Invia»." : "Non inserito: " + String(e.data.reason || "").slice(0, 120) + ".");
+    if (e.data.type === "mr-dictation-result" && !e.data.ok) status("Non inserito: " + String(e.data.reason || "").slice(0, 120) + ".");
+    if (e.data.type === "mr-send-result") status(e.data.ok ? "Intervento inviato. " + IDLE : "Non inviato: " + String(e.data.reason || "").slice(0, 120) + ".");
   });
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   function stopped() {
     rec = null; $("partial").textContent = "";
+    if (sendAfter && heard) post({ type: "mr-send" });   // secondo clic: dopo gli ultimi risultati, invio
+    else if (sendAfter) status("Nessuna parola riconosciuta: niente inviato.");
+    sendAfter = false; heard = false;
     $("mic").classList.remove("on"); $("mic").setAttribute("aria-label", "Parla");
     post({ type: "mr-listening", on: false });
   }
   function micClick() {
     if ($("mic").disabled) return;
     if (!SR) { status("Questo browser non offre la dettatura (usa Chrome, Edge o Safari)."); return; }
-    if (rec) { rec.stop(); return; }
+    if (rec) { sendAfter = true; status("Invio…"); rec.stop(); return; }
     rec = new SR(); rec.lang = "it-IT"; rec.interimResults = true; rec.continuous = true;
     rec.onresult = function (ev) {
       var fin = "", mid = "";
       for (var i = ev.resultIndex; i < ev.results.length; i++) { var r = ev.results[i]; if (r.isFinal) fin += r[0].transcript; else mid += r[0].transcript; }
       $("partial").textContent = mid;
-      if (fin.trim()) post({ type: "mr-dictation", text: fin.trim().slice(0, 2000) });
+      if (fin.trim()) { heard = true; post({ type: "mr-dictation", text: fin.trim().slice(0, 2000) }); }
     };
-    rec.onerror = function (ev) { status(ev.error === "not-allowed" ? "Microfono non consentito: autorizzalo dall'icona nella barra degli indirizzi." : "Dettatura interrotta (" + ev.error + ")."); };
+    rec.onerror = function (ev) { sendAfter = false; status(ev.error === "not-allowed" ? "Microfono non consentito: autorizzalo dall'icona nella barra degli indirizzi." : "Dettatura interrotta (" + ev.error + ")."); };
     rec.onend = stopped;
     rec.start();
     $("mic").classList.add("on"); $("mic").setAttribute("aria-label", "Ferma"); status("Ti ascolto…");
