@@ -9,14 +9,19 @@
      Il testo dettato va alla Meeting Room solo con postMessage verso l'origine Apps Script che si è presentata (mr-hello),
      mai con destinazione «*», e finisce nel campo Intervento: l'invio resta manuale. Mentre ascolta, il ritratto di
      Matteo nella Meeting Room mostra «sta parlando» (mr-listening).
+     Il microfono compare e ascolta SOLO con una riunione aperta (mr-state dalla Meeting Room): alla chiusura l'ascolto
+     si interrompe e i risultati non ancora arrivati vengono scartati (niente trascrizioni tardive).
      Se la Meeting Room non si collega (cookie di terze parti bloccati: Google mostra 401 nel riquadro) indica l'accesso
      diretto, senza reindirizzare né riprovare da solo. -->
 <style>
 :root{color-scheme:dark;--panel:#171f28;--sunken:#121921;--ink:#e4eaf0;--muted:#93a0ae;--line:#29343f;--accent:#f0a43a;--on-accent:#1a1206;--crit:#e8705b;--crit-soft:#3b1e19;--idle:#8794a2;--info:#66a3e6}
 html,body{margin:0;height:100%;background:#10151b;color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
-iframe{display:block;width:100%;height:calc(100% - 82px - env(safe-area-inset-bottom,0px));border:0}
+iframe{display:block;width:100%;height:100%;border:0}
+body.live iframe{height:calc(100% - 82px - env(safe-area-inset-bottom,0px))}
 #warn{margin:0;padding:10px 16px;background:var(--crit-soft);color:#ffd9d1;font-size:14px}#warn[hidden]{display:none}#warn a{color:var(--info)}
 /* barra del microfono: stessa grafica del «composer» dell'app Claude */
+.composer{display:none}
+body.live .composer{display:block}
 .composer{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--panel);border-top:1px solid var(--line);padding:10px max(16px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
 .composer-inner{max-width:1180px;margin:0 auto;display:flex;gap:12px;align-items:center}
 .mic{width:58px;height:58px;border-radius:50%;border:0;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;cursor:pointer;flex:none}
@@ -73,13 +78,24 @@ iframe{display:block;width:100%;height:calc(100% - 82px - env(safe-area-inset-bo
       peer = { win: e.source, origin: e.origin };
       clearTimeout(timer); clearTimeout(back); $("warn").hidden = true;
       post({ type: "mr-ack" });
-      $("mic").disabled = false; status(IDLE);
+      setLive(false);   // finché la Meeting Room non dice che c'è una riunione aperta
       return;
     }
+    if (e.data.type === "mr-state") { setLive(e.data.live === true); return; }
     if (e.data.type === "mr-dictation-result" && !e.data.ok) status("Non inserito: " + String(e.data.reason || "").slice(0, 120) + ".");
     if (e.data.type === "mr-send-result") status(e.data.ok ? "Intervento inviato. " + IDLE : "Non inviato: " + String(e.data.reason || "").slice(0, 120) + ".");
   });
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  function setLive(on) {
+    document.body.classList.toggle("live", on);
+    $("mic").disabled = !on;
+    if (!on && rec) {   // riunione chiusa: stop immediato, risultati in arrivo scartati, nessun invio
+      var r = rec; r.onresult = null; r.onerror = null; r.onend = null; sendAfter = false; heard = false;
+      try { r.abort(); } catch (err) { /* già fermo */ }
+      stopped();
+    }
+    status(on ? IDLE : "Il microfono compare quando apri una riunione.");
+  }
   function stopped() {
     rec = null; $("partial").textContent = "";
     if (sendAfter && heard) post({ type: "mr-send" });   // secondo clic: dopo gli ultimi risultati, invio
